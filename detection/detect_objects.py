@@ -19,13 +19,13 @@ TRAFFIC_LIGHT_CLASS_ID = 9
 STOP_SIGN_CLASS_ID = 11
 
 
-def run_yolo_with_tracking(frame_path: Path):
+def run_yolo_with_tracking(frame_path: Path, weights_path: Path):
     """Run YOLOv11x + BoT-SORT on a single frame.
 
     Placeholder: integrate ultralytics YOLO here.
     Return a list of detections with class, bbox, track_id.
     """
-    # TODO: integrate ultralytics YOLO model.
+    # TODO: integrate ultralytics YOLO model using weights_path.
     return []
 
 
@@ -33,12 +33,13 @@ def main():
     parser = argparse.ArgumentParser(description="Run object detection + tracking.")
     parser.add_argument("--frames_dir", type=Path, required=True)
     parser.add_argument("--out_dir", type=Path, required=True)
+    parser.add_argument("--weights", type=Path, default=Path("weights/yolo11x.pt"))
     args = parser.parse_args()
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
 
     for frame_path in sorted(args.frames_dir.glob("*.png")):
-        detections = run_yolo_with_tracking(frame_path)
+        detections = run_yolo_with_tracking(frame_path, args.weights)
 
         vehicles = []
         pedestrians = []

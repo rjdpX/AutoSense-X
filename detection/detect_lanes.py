@@ -111,7 +111,11 @@ def main():
 
     parser.add_argument("--clrernet_root", type=Path, required=True)
     parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument(
+        "--checkpoint",
+        type=Path,
+        default=Path("weights/clrernet_culane_dla34_ema.pth"),
+    )
     parser.add_argument("--device", type=str, default="cuda:0")
     args = parser.parse_args()
 

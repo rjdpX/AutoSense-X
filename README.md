@@ -21,6 +21,12 @@ This repo follows the pipeline described in `EinsteinVision_Phase1_Roadmap.html`
 
 ## Requirements
 
+You are using **two environments** (recommended):
+- `venv-yolo` → YOLOv11 inference
+- `venv-clrernet` → CLRerNet + MMDetection stack
+
+Both use **Python 3.10** and **CUDA 12.1**.
+
 Create a virtual environment and install base dependencies:
 
 ```bash
@@ -32,6 +38,48 @@ pip install -r requirements.txt
 Notes:
 - `requirements.txt` contains the common runtime packages for the pipeline.
 - CLRerNet and mmdetection require additional dependencies and often CUDA-specific builds. Follow the official CLRerNet install instructions for the correct versions.
+
+### Two-Env Workflow (Python 3.10 + CUDA 12.1)
+
+**YOLO env (venv-yolo):**
+
+```bash
+python -m venv venv-yolo
+source venv-yolo/bin/activate
+pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+pip install ultralytics
+pip install -r requirements.txt
+```
+
+Run YOLO-based detection from this env:
+
+```bash
+python detection/detect_objects.py --frames_dir undistorted/seq01 --out_dir detections/objects/seq01
+```
+
+**CLRerNet env (venv-clrernet):**
+
+```bash
+python -m venv venv-clrernet
+source venv-clrernet/bin/activate
+pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+pip install openmim
+mim install mmcv
+pip install -r requirements.txt
+# Then follow CLRerNet's official install steps for MMDetection/MMEngine.
+```
+
+Run CLRerNet from this env:
+
+```bash
+python detection/detect_lanes.py \
+  --frames_dir undistorted/seq01 \
+  --out_dir detections/lanes/seq01 \
+  --clrernet_root external/CLRerNet \
+  --config external/CLRerNet/configs/clrernet/clrernet_dla34_culane.py \
+  --checkpoint external/CLRerNet/checkpoints/clrernet_dla34_culane.pth \
+  --device cuda:0
+```
 
 ## CLRerNet Setup (Lane Detection)
 
@@ -59,6 +107,49 @@ python detection/detect_lanes.py \
 ```
 
 This wrapper uses CLRerNet's `inference_one_image()` to return lane polylines and then adds lane color/type classification.
+
+## Model Weights
+
+### Single Weights Folder (Recommended)
+
+Use one folder for all weights:
+`weights/`
+
+#### CLRerNet (lane detection)
+
+```bash
+mkdir -p weights
+wget -P weights \
+  https://github.com/hirotomusiker/CLRerNet/releases/download/v0.1.0/clrernet_culane_dla34_ema.pth
+```
+
+Pass it to the wrapper:
+
+```bash
+--checkpoint weights/clrernet_culane_dla34_ema.pth
+```
+
+#### YOLOv11 (object detection)
+
+Ultralytics will auto-download the weights on first use when you pass `yolo11x.pt`. If you want a manual download into the same folder:
+
+```bash
+mkdir -p weights
+wget -P weights \
+  https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11x.pt
+```
+
+Then run with:
+
+```bash
+--weights weights/yolo11x.pt
+```
+
+### One-Click Download Script
+
+```bash
+./scripts/download_weights.sh
+```
 
 ## Blender (GLTF assets)
 
