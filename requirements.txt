@@ -1,0 +1,24 @@
+# Core numerical + CV
+numpy
+opencv-python
+scipy
+pillow
+pyyaml
+tqdm
+matplotlib
+
+# Detection / tracking (Phase 1)
+ultralytics
+
+# PyTorch (pin with your CUDA build as needed)
+torch
+torchvision
+torchaudio
+
+# Optional (often needed by depth / lane repos)
+timm
+transformers
+huggingface-hub
+
+# Quality / tooling
+yapf
