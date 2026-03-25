@@ -1,174 +1,210 @@
-# EinsteinVision — Phase 1 Roadmap
+# Einstein Viz — Phase 1: Tesla FSD Visualization
 
-This repo follows the pipeline described in `EinsteinVision_Phase1_Roadmap.html`.
+Bird's-eye 3D visualization of self-driving car sensor data, inspired by Tesla's FSD dashboard. Detects vehicles, pedestrians, traffic lights, stop signs, and lane markings from dashcam footage and renders them in a clean 3D scene using Blender.
 
-## Pipeline Order (what comes after what)
+---
 
-1. Camera calibration and undistortion (`detection/calibrate.py`).
-1. Lane detection via CLRerNet (`detection/detect_lanes.py`).
-1. Object detection + tracking (`detection/detect_objects.py`).
-1. Depth estimation (`detection/depth_estimate.py`).
-1. Export per-frame scene JSON (`detection/export_scene_json.py`).
-1. Blender scene assembly + rendering (`blender/render_scene.py`).
-1. Assemble output videos (`blender/run_all_seqs.sh` runs ffmpeg after Blender).
+## System Requirements
 
-## Folder Layout
+- **OS**: Ubuntu 22.04+ (tested on Ubuntu 24)
+- **GPU**: NVIDIA GPU with CUDA support (RTX series recommended)
+  - At least 6GB VRAM for smooth rendering
+- **RAM**: 16GB+
+- **Disk**: ~5GB free for frames output
+- **Python**: 3.10 (via Miniconda)
+- **Blender**: 5.1+ (installed via snap)
 
-- `detection/`: Python scripts for CV pipeline.
-- `blender/`: Blender scripts for rendering (GLTF assets).
-- `scene_data/`: Per-sequence JSON outputs for Blender.
-- `outputs/`: Rendered frames and final videos.
+---
 
-## Requirements
+## Installation
 
-You are using **two environments** (recommended):
-- `venv-yolo` → YOLOv11 inference
-- `venv-clrernet` → CLRerNet + MMDetection stack
-
-Both use **Python 3.10** and **CUDA 12.1**.
-
-Create a virtual environment and install base dependencies:
-
+### 1. Install Miniconda (if not already installed)
 ```bash
-python -m venv .venv
-source .venv/bin/activate
+wget https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh
+bash Miniconda3-latest-Linux-x86_64.sh
+source ~/.bashrc
+```
+
+### 2. Create and activate the conda environment
+```bash
+conda create -n tesla_viz python=3.10 -y
+conda activate tesla_viz
+```
+
+### 3. Install PyTorch with CUDA
+```bash
+conda install pytorch torchvision torchaudio pytorch-cuda=11.8 -c pytorch -c nvidia -y
+```
+> If you don't have an NVIDIA GPU, use the CPU version instead:
+> `conda install pytorch torchvision torchaudio cpuonly -c pytorch -y`
+
+### 4. Install Python dependencies
+```bash
 pip install -r requirements.txt
 ```
 
-Notes:
-- `requirements.txt` contains the common runtime packages for the pipeline.
-- CLRerNet and mmdetection require additional dependencies and often CUDA-specific builds. Follow the official CLRerNet install instructions for the correct versions.
-
-### Two-Env Workflow (Python 3.10 + CUDA 12.1)
-
-**YOLO env (venv-yolo):**
-
+### 5. Install Blender via snap
 ```bash
-python -m venv venv-yolo
-source venv-yolo/bin/activate
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
-pip install ultralytics
-pip install -r requirements.txt
+sudo snap install blender --classic
+blender --version   # should show 5.1+
 ```
 
-Run YOLO-based detection from this env:
-
+### 6. Install ffmpeg
 ```bash
-python detection/detect_objects.py --frames_dir undistorted/seq01 --out_dir detections/objects/seq01
+sudo apt install ffmpeg -y
 ```
 
-**CLRerNet env (venv-clrernet):**
-
+### 7. Verify everything works
 ```bash
-python -m venv venv-clrernet
-source venv-clrernet/bin/activate
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
-pip install openmim
-mim install mmcv
-pip install -r requirements.txt
-# Then follow CLRerNet's official install steps for MMDetection/MMEngine.
+python -c "
+import torch, cv2
+from ultralytics import YOLO
+print('PyTorch:', torch.__version__)
+print('CUDA available:', torch.cuda.is_available())
+print('OpenCV:', cv2.__version__)
+model = YOLO('yolov8x.pt')  # auto-downloads ~130MB on first run
+print('YOLOv8: OK')
+"
 ```
 
-Run CLRerNet from this env:
+---
 
-```bash
-python detection/detect_lanes.py \
-  --frames_dir undistorted/seq01 \
-  --out_dir detections/lanes/seq01 \
-  --clrernet_root external/CLRerNet \
-  --config external/CLRerNet/configs/clrernet/clrernet_dla34_culane.py \
-  --checkpoint external/CLRerNet/checkpoints/clrernet_dla34_culane.pth \
-  --device cuda:0
+## Project Structure
+
+```
+Einstein_viz/
+├── data/
+│   ├── Assets/                          # 3D Blender models
+│   │   ├── Vehicles/
+│   │   │   ├── SUV.blend                # Main vehicle asset used
+│   │   │   ├── SedanAndHatchback.blend
+│   │   │   ├── Truck.blend
+│   │   │   └── ...
+│   │   ├── Pedestrain.blend
+│   │   ├── StopSign.blend
+│   │   ├── StopSignImage.png            # Stop sign texture
+│   │   ├── TrafficSignal.blend
+│   │   └── ...
+│   └── Sequences/
+│       ├── scene1/
+│       │   ├── Undist/                  # Undistorted videos (use these)
+│       │   │   ├── *front_undistort.mp4
+│       │   │   └── ...
+│       │   └── contents.md
+│       ├── scene2/
+│       └── ... (scene1 through scene13)
+├── detections/                          # Auto-created: detection JSONs + debug videos
+├── Videos/                              # Auto-created: final rendered MP4s
+├── phase1_detect.py                     # Step 1: Run YOLO detections
+├── blender_render_phase1.py             # Step 2: Blender 3D render
+├── run_phase1.sh                        # Run full pipeline for all scenes
+├── requirements.txt
+└── README.md
 ```
 
-## CLRerNet Setup (Lane Detection)
+---
 
-1. Clone CLRerNet:
+## Running the Pipeline
 
+### Option A — Single scene (recommended for testing first)
+
+**Step 1: Run detections**
 ```bash
-git clone https://github.com/hirotomusiker/CLRerNet.git external/CLRerNet
+conda activate tesla_viz
+cd ~/Downloads/Einstein_viz
+
+python phase1_detect.py \
+  --input data/Sequences/scene1/Undist/2023-02-14_11-04-07-front_undistort.mp4 \
+  --output detections/
+```
+This creates:
+- `detections/*_detections.json` — detection data per frame
+- `detections/*_debug.mp4` — preview with bounding boxes overlaid
+
+**Step 2: Check debug video** (verify detections look good before rendering)
+```bash
+vlc detections/*_debug.mp4
+# or
+mpv detections/*_debug.mp4
 ```
 
-2. Follow CLRerNet's official install guide (mmdetection 3.3, mmengine, mmcv, etc.).
-   Use their README / INSTALL docs as source of truth.
-
-3. Download the pretrained DLA34 checkpoint for CLRerNet (CULane).
-
-4. Run lane detection using this repo's wrapper:
-
+**Step 3: Render with Blender**
 ```bash
-python detection/detect_lanes.py \
-  --frames_dir undistorted/seq01 \
-  --out_dir detections/lanes/seq01 \
-  --clrernet_root external/CLRerNet \
-  --config external/CLRerNet/configs/clrernet/clrernet_dla34_culane.py \
-  --checkpoint external/CLRerNet/checkpoints/clrernet_dla34_culane.pth \
-  --device cuda:0
+blender --background --python blender_render_phase1.py -- \
+  --json   detections/2023-02-14_11-04-07-front_undistort_detections.json \
+  --assets data/Assets \
+  --video  data/Sequences/scene1/Undist/2023-02-14_11-04-07-front_undistort.mp4 \
+  --output Videos/OutputVisualizationVideo_scene1.mp4 \
+  --samples 8
 ```
 
-This wrapper uses CLRerNet's `inference_one_image()` to return lane polylines and then adds lane color/type classification.
+Output: `Videos/OutputVisualizationVideo_scene1.mp4`
 
-## Model Weights
+---
 
-### Single Weights Folder (Recommended)
-
-Use one folder for all weights:
-`weights/`
-
-#### CLRerNet (lane detection)
+### Option B — All 13 scenes at once
 
 ```bash
-mkdir -p weights
-wget -P weights \
-  https://github.com/hirotomusiker/CLRerNet/releases/download/v0.1.0/clrernet_culane_dla34_ema.pth
+bash run_phase1.sh
 ```
 
-Pass it to the wrapper:
+> Edit the top of `run_phase1.sh` to set `FRAME_SKIP` and `SAMPLES` if needed.
 
+---
+
+## Speed Tips
+
+| Setting | Value | Effect |
+|---|---|---|
+| `--samples 8` | 8 | Fast, good quality (recommended) |
+| `--samples 16` | 16 | Better quality, ~2x slower |
+| `--samples 32` | 32 | High quality, ~4x slower |
+| `FRAME_SKIP=2` in run_phase1.sh | Process every 2nd frame | 2x faster detection |
+
+GPU rendering is **automatically enabled** if an NVIDIA GPU is detected. You should see:
+```
+[GPU] ✓ OPTIX: NVIDIA GeForce RTX ...
+```
+in the Blender output. Monitor GPU usage with `watch -n 1 nvidia-smi`.
+
+---
+
+## What Each Script Does
+
+### `phase1_detect.py`
+Runs YOLOv8x on each video frame to detect:
+- **Vehicles** (cars, buses, trucks, motorcycles)
+- **Pedestrians**
+- **Traffic lights** + color (red/yellow/green via HSV)
+- **Stop signs**
+- **Lane lines** (white/yellow, solid/dashed via OpenCV HLS)
+
+Saves per-frame JSON to `detections/`.
+
+### `blender_render_phase1.py`
+Reads the JSON and builds a 3D Blender scene:
+- Bird's-eye Tesla FSD camera angle
+- Gray road with red curbs, yellow center lines, white dashed lanes
+- Black ego car (SUV asset) centered at bottom
+- Gray SUV models for detected vehicles (lane-snapped, no overlap)
+- Dark human silhouettes for pedestrians
+- Traffic light with colored glow discs
+- Red octagon stop sign with STOP text
+- Renders RGBA PNG frames then composites over original video using OpenCV
+
+---
+
+## Troubleshooting
+
+**`blender: command not found`**
 ```bash
---checkpoint weights/clrernet_culane_dla34_ema.pth
+sudo snap install blender --classic
 ```
 
-#### YOLOv11 (object detection)
+**`YOLO download stuck`** — first run downloads `yolov8x.pt` (~130MB), just wait.
 
-Ultralytics will auto-download the weights on first use when you pass `yolo11x.pt`. If you want a manual download into the same folder:
+**Dark/black output frames** — make sure `--samples` is at least 8 and GPU is enabled.
 
-```bash
-mkdir -p weights
-wget -P weights \
-  https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11x.pt
-```
+**Stop sign not showing** — only appears when YOLO detects one in that scene. Check `contents.md` in the sequence folder to see what's in each scene.
 
-Then run with:
-
-```bash
---weights weights/yolo11x.pt
-```
-
-### One-Click Download Script
-
-```bash
-./scripts/download_weights.sh
-```
-
-## Blender (GLTF assets)
-
-Assets are loaded as GLTF/GLB files. Update these paths in `blender/render_scene.py`:
-
-- `assets/vehicle.gltf`
-- `assets/pedestrian.gltf`
-- `assets/traffic_light.gltf`
-- `assets/stop_sign.gltf`
-- `assets/ego_car.gltf`
-
-## Quick Start (high level)
-
-1. Run calibration and undistortion on all sequences.
-1. Run lane + object + depth inference on undistorted frames.
-1. Export per-frame JSON into `scene_data/seqXX/`.
-1. Render with Blender, then encode videos with ffmpeg.
-
-## Notes
-
-- `camera_K.npy` and `dist_coeff.npy` are generated by `detection/calibrate.py`.
-- Model integrations in the detection scripts are scaffolded; lane detection is wired to CLRerNet, while object + depth inference need your model hooks.
+**Cars overlapping** — this is controlled by the lane-slot system in `blender_render_phase1.py`. Max 8 cars shown per frame, minimum 9m depth separation and snapped to 6 fixed lane positions.
