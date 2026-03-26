@@ -13,9 +13,9 @@ def open_video(video_path: str | Path) -> cv2.VideoCapture:
 
 def get_video_info(cap: cv2.VideoCapture) -> dict:
     return {
-        "fps": float(cap.get(cv2.CAP_PROP_FPS) or 30.0),
-        "width": int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)),
-        "height": int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+        "fps":         float(cap.get(cv2.CAP_PROP_FPS) or 30.0),
+        "width":       int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)),
+        "height":      int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)),
         "frame_count": int(cap.get(cv2.CAP_PROP_FRAME_COUNT)),
     }
 
