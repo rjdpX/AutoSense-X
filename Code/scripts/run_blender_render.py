@@ -69,15 +69,32 @@ def set_render(out_path, fps):
     sc.render.image_settings.file_format = "PNG"
     sc.render.image_settings.color_mode  = "RGB"
     ev = sc.eevee
-    for a,v in [("taa_render_samples",64),("use_bloom",True),
-                ("bloom_intensity",0.10),("use_gtao",True),("gtao_factor",1.0)]:
-        if hasattr(ev,a): setattr(ev,a,v)
+    # Disable EVERYTHING that recalculates per-frame based on object positions
+    if hasattr(ev, "taa_render_samples"):         ev.taa_render_samples         = 1
+    if hasattr(ev, "use_bloom"):                  ev.use_bloom                  = False
+    if hasattr(ev, "use_gtao"):                   ev.use_gtao                   = False
+    if hasattr(ev, "use_ssr"):                    ev.use_ssr                    = False
+    if hasattr(ev, "use_volumetrics"):            ev.use_volumetrics            = False
+    if hasattr(ev, "use_volumetric_lights"):      ev.use_volumetric_lights      = False
+    if hasattr(ev, "use_volumetric_shadows"):     ev.use_volumetric_shadows     = False
+    if hasattr(ev, "use_shadow"):                 ev.use_shadow                 = False
+    if hasattr(ev, "use_soft_shadows"):           ev.use_soft_shadows           = False
+    if hasattr(ev, "shadow_cube_size"):           ev.shadow_cube_size           = "64"
+    if hasattr(ev, "shadow_cascade_size"):        ev.shadow_cascade_size        = "64"
+    if hasattr(ev, "use_shadow_high_bitdepth"):   ev.use_shadow_high_bitdepth   = False
     fd = out_path.parent / (out_path.stem + "_frames")
     fd.mkdir(parents=True, exist_ok=True)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     return fd
 
-def make_video(frames_dir, out_path, fps):
+def make_video(frames_dir, out_path, fps, keep_n=5):
+    """
+    1. Convert all PNGs → MP4
+    2. Keep keep_n evenly-spaced frames for the report
+    3. Delete all other PNGs
+    """
+    import glob as _glob
+
     cmd = ["ffmpeg","-y","-framerate",str(fps),
            "-i", str(frames_dir / "frame_%04d.png"),
            "-c:v","libx264","-pix_fmt","yuv420p","-crf","18",str(out_path)]
@@ -85,8 +102,34 @@ def make_video(frames_dir, out_path, fps):
     if r.returncode != 0:
         print(r.stderr); raise RuntimeError("ffmpeg failed")
     print(f"[OK] Video: {out_path}")
-    try: shutil.rmtree(frames_dir); print(f"[OK] Deleted frames")
-    except Exception as e: print(f"[WARN] Could not delete frames: {e}")
+
+    # Find all rendered PNGs
+    all_pngs = sorted(_glob.glob(str(frames_dir / "frame_*.png")))
+    if not all_pngs:
+        return
+
+    # Pick keep_n evenly spaced frames to save for report
+    n = len(all_pngs)
+    if n <= keep_n:
+        keep_paths = set(all_pngs)
+    else:
+        indices    = [int(i * (n-1) / (keep_n-1)) for i in range(keep_n)]
+        keep_paths = set(all_pngs[i] for i in indices)
+
+    # Copy keepers to output folder alongside the video
+    report_dir = out_path.parent / (out_path.stem + "_report_frames")
+    report_dir.mkdir(parents=True, exist_ok=True)
+    for p in keep_paths:
+        dest = report_dir / Path(p).name
+        shutil.copy2(p, dest)
+    print(f"[OK] {len(keep_paths)} report frames saved → {report_dir}")
+
+    # Delete entire frames dir
+    try:
+        shutil.rmtree(frames_dir)
+        print(f"[OK] Deleted {n} PNG frames")
+    except Exception as e:
+        print(f"[WARN] Could not delete frames: {e}")
 
 # ── Materials ─────────────────────────────────────────────────────────────────
 def M(name, base=(1,1,1,1), rough=0.5, em=(0,0,0,1), em_str=0.0):
@@ -97,6 +140,9 @@ def M(name, base=(1,1,1,1), rough=0.5, em=(0,0,0,1), em_str=0.0):
     b.inputs["Roughness"].default_value  = rough
     if "Emission Color"    in b.inputs: b.inputs["Emission Color"].default_value    = em
     if "Emission Strength" in b.inputs: b.inputs["Emission Strength"].default_value = em_str
+    # Disable shadow casting — prevents background shift when objects enter/leave scene
+    if hasattr(m, "shadow_method"):    m.shadow_method    = "NONE"
+    if hasattr(m, "use_cast_shadows"): m.use_cast_shadows = False
     return m
 
 def EM(name, r, g, b, strength=1.0):
@@ -108,6 +154,8 @@ def EM(name, r, g, b, strength=1.0):
     e.inputs["Color"].default_value    = (r,g,b,1.0)
     e.inputs["Strength"].default_value = strength
     nt.links.new(e.outputs["Emission"], o.inputs["Surface"])
+    if hasattr(m, "shadow_method"):    m.shadow_method    = "NONE"
+    if hasattr(m, "use_cast_shadows"): m.use_cast_shadows = False
     return m
 
 def IMG_MAT(name, path):
@@ -159,22 +207,14 @@ def setup_world():
     cd.lens = 28
 
     ld = bpy.data.lights.new("Sun","SUN"); ld.energy = 4.0
+    ld.energy = 3.5
+    if hasattr(ld, "use_shadow"):        ld.use_shadow        = False
+    if hasattr(ld, "shadow_buffer_bias"): ld.shadow_buffer_bias = 0.0
     lo = bpy.data.objects.new("Sun", ld)
     sc.collection.objects.link(lo)
     lo.rotation_euler = (math.radians(45),0,math.radians(35))
 
-    # Subtle fog
-    bpy.ops.mesh.primitive_cube_add(size=150, location=(0,25,15))
-    fog = bpy.context.active_object; fog.name = "Fog"; fog.display_type = "WIRE"
-    fm  = bpy.data.materials.new("FogMat"); fm.use_nodes = True
-    nt  = fm.node_tree
-    for n in list(nt.nodes): nt.nodes.remove(n)
-    o  = nt.nodes.new("ShaderNodeOutputMaterial")
-    v  = nt.nodes.new("ShaderNodeVolumePrincipled")
-    v.inputs["Density"].default_value = 0.0008
-    v.inputs["Color"].default_value   = (0.88,0.88,0.88,1)
-    nt.links.new(v.outputs["Volume"], o.inputs["Volume"])
-    fog.data.materials.append(fm)
+    # No fog volume — volumetrics cause background color shifts per frame in EEVEE
 
 # ── Static ground (always visible, never deleted) ────────────────────────────
 def setup_static_ground():
@@ -321,17 +361,29 @@ def ph_ped(name):
     return b
 
 def ph_tl(name):
-    bpy.ops.mesh.primitive_cylinder_add(radius=0.04,depth=3.0,location=(0,0,1.5))
-    p=bpy.context.active_object; p.name=name
-    p.data.materials.append(M("PoleMat",base=(0.4,0.4,0.4,1),rough=0.8))
-    bpy.ops.mesh.primitive_cube_add(size=0.4,location=(0,0,2.75))
-    bx=bpy.context.active_object; bx.name=name+"_box"; bx.parent=p
-    bx.scale=(0.26,0.16,0.60)
-    bx.data.materials.append(M("TLBox",base=(0.1,0.1,0.1,1),rough=0.5))
-    for zi,sfx in [(3.00,"_red"),(2.75,"_yellow"),(2.50,"_green")]:
-        bpy.ops.mesh.primitive_uv_sphere_add(radius=0.06,location=(0.16,0,zi))
-        l=bpy.context.active_object; l.name=name+sfx; l.parent=p
-    tl_set_state(p,"red"); return p
+    # Pole
+    bpy.ops.mesh.primitive_cylinder_add(vertices=8, radius=0.12, depth=6.0, location=(0,0,3.0))
+    p = bpy.context.active_object; p.name = name
+    p.data.materials.append(M("PoleMat", base=(0.35,0.35,0.35,1), rough=0.8))
+    if hasattr(p, "visible_shadow"): p.visible_shadow = False
+
+    # Housing box
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 6.2))
+    bx = bpy.context.active_object; bx.name = name+"_box"; bx.parent = p
+    bx.scale = (0.55, 0.35, 1.4)
+    bpy.ops.object.transform_apply(scale=True)
+    bx.data.materials.append(M("TLBox", base=(0.08,0.08,0.08,1), rough=0.5))
+    if hasattr(bx, "visible_shadow"): bx.visible_shadow = False
+
+    # 3 light discs — red top, yellow mid, green bottom
+    for zi, sfx in [(6.85,"_red"), (6.20,"_yellow"), (5.55,"_green")]:
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=0.18, segments=8, ring_count=4,
+                                              location=(0.36, 0, zi))
+        l = bpy.context.active_object; l.name = name+sfx; l.parent = p
+        if hasattr(l, "visible_shadow"): l.visible_shadow = False
+
+    tl_set_state(p, "red")
+    return p
 
 def tl_set_state(obj, state):
     on  = {"red":  EM("TL_R",1.0,0.1,0.1,10),
@@ -436,9 +488,10 @@ def update_objects(fr, pools):
                 obj.rotation_euler=(0,0,math.radians(180)); rz=0.05
 
             elif kind=="traffic light":
-                obj.scale=(1.5,1.5,1.5)
+                obj.scale=(2.2,2.2,2.2)
                 rx=3.8 if rx>=0 else -3.8
-                obj.rotation_euler=(0,0,math.radians(90) if rx>=0 else 0)
+                # Rotate 90deg on Y and Z to orient the asset correctly
+                obj.rotation_euler=(0, math.radians(90), math.radians(90))
                 rz=0.0; tl_set_state(obj,d.get("state","unknown"))
 
             elif kind=="stop sign":

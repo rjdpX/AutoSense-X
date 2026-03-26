@@ -124,9 +124,9 @@ class YoloDetector:
         self.device      = device
 
     def infer(self, frame, frame_idx):
-        results = self.model.track(
+        results = self.model.predict(
             source=frame, conf=min(self.conf, self.person_conf),
-            device=self.device, persist=True, verbose=False,
+            device=self.device, verbose=False,
         )
         dets = []
         for r in results:
@@ -138,10 +138,7 @@ class YoloDetector:
                 conf = float(box.conf.item())
                 if cls_name == "person" and conf < self.person_conf: continue
                 if cls_name != "person" and conf < self.conf:        continue
-                tid = None
-                if hasattr(box, "id") and box.id is not None:
-                    try: tid = int(box.id.item())
-                    except: pass
+                tid = None  # using predict() not track() - no track IDs
                 dets.append({
                     "frame_idx":   frame_idx,
                     "track_id":    tid,
